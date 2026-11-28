@@ -116,13 +116,21 @@
         return src;
     }
 
+    /* 行内 $...$ 是否真公式（启发式白名单）：
+       - 含中文一律不是公式（存档里「$0全部替换为$1」这类叙述很容易被 $ 配对切进来）；
+       - 数字开头（$0 $1）、含游戏逻辑符号（→><|~&∧∨¬⊢…）的是替换变量/游戏记号——
+         但先看反斜杠命令：\ra \eqs \lambda \L… 开头/出现的几乎都是 LaTeX，直接渲染
+         （这类公式里常混有原始 → / ≃ 等符号，不能再按游戏符号排除）；
+       - 反斜杠控制符（\: \, \; \! '\ '）同理；
+       - 其余只认「标识符/类型标注」形如 a、a:A、x,y:A、p:x=y（长度受限）。 */
     function isInlineMath(s) {
-        if (/^\d/.test(s)) return false;                    // $0 $1 等替换变量
-        if (/\s/.test(s)) return false;                     // 含空格多为游戏表达式
-        if (/[→><|~&∧∨¬⊢￫≃≔]/.test(s)) return false;     // 游戏逻辑符号
+        if (/[\u3000-\u9fff\uff00-\uffef]/.test(s)) return false; // 中文 / 全角叙述
+        if (/\\[A-Za-z]/.test(s)) return true;                   // \ra \eqs \L \lambda ...
+        if (/\\[,;:! ]/.test(s)) return true;                    // \: \, \; \! '\ ' 控制符
+        if (/^\d/.test(s)) return false;                         // $0 $1 等替换变量
+        if (/[→><|~&∧∨¬⊢￫≃≔]/.test(s)) return false;            // 游戏逻辑符号
         if (s.length > 40) return false;
-        if (/^\\[A-Za-z]/.test(s)) return true;            // \False \rfl \Uz ...
-        return /^[A-Za-z][A-Za-z0-9]*(?::[A-Za-z][A-Za-z0-9]*)?$/.test(s); // a / A / a:A
+        return /^[A-Za-z][A-Za-z0-9]*(?:[,:=][A-Za-z][A-Za-z0-9]*)*$/.test(s); // a / a:A / x,y:A / p:x=y
     }
 
     /* ======================================================================

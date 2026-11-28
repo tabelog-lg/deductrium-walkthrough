@@ -174,6 +174,19 @@ body.page-walkthrough {
 /* <span style="…">、<big> 等白名单行内标签：样式由页面作者写在内容里，这里只兜底 */
 .md-body big { font-size: 1.17em; font-weight: 700; }
 
+/* ---------- 图片 / iframe 尺寸上限 ----------
+   存档里的图片多是外链原图（可达数千像素宽），直接渲染会撑破正文列；
+   统一按比例缩到正文宽度以内，高度再用视口高度兜底（超高的长图不会被裁切，
+   整体等比缩小）。内联 <img width=…> 之类也一并受约束。 */
+.md-body img {
+    max-width: 100%;
+    max-height: 70vh;
+    width: auto;
+    height: auto;
+    border-radius: 4px;
+}
+.md-body iframe { max-width: 100%; height: auto; border: 0; }
+
 /* ---------- 数学 ---------- */
 .md-math-block { display: block; }
 .md-body .katex-display {
