@@ -164,6 +164,19 @@ UTF-8 字符数含换行与空白、改名冲突不覆盖、改代号自动迁�
 含公式的页面预生成会爆炸：实测原站 `ch6` 原文 46 KB，
 渲染后（含 KaTeX MathML）是 **578 KB，12.7 倍**。按需方案单次只拉中位 15 KB / 最大 130 KB。
 
+### 本地预览（双击 view.html 打不开属正常）
+
+浏览器禁止 `file://` 页面用 `fetch` 读取本地 `.md`，所以**双击 `view.html` 只会看到
+「无法读取该存档」**，这不是缺文件或缺依赖——`markdown-it` / KaTeX 等全部自托管在
+`assets/vendor/`，不需要下载任何东西。在仓库根目录起个静态服务即可（Python 自带）：
+
+```sh
+python -m http.server 8000
+```
+
+然后打开 `http://localhost:8000/`（主页点「在线查看」）或
+`http://localhost:8000/view.html?f=static/wellorder.md`。
+
 **三个针对这批存档的处理**（都在 `assets/viewer-render.js`，改动前务必读注释）：
 
 1. **`$0→$1` 是游戏替换变量，不是行内公式**。块级 `$$`/`\[` 无条件渲染，行内公式走

@@ -230,6 +230,14 @@
             });
         })
         .catch(function (e) {
-            fail('无法读取该存档', e.message + ' —— 文件可能已被移动或删除。');
+            /* 双击本地 .html 打开时走 file:// 协议，浏览器禁止页面 fetch 本地文件，
+               这里给出可执行的本地服务提示，而不是让人以为缺文件/缺依赖。 */
+            var isFile = location.protocol === 'file:';
+            fail(isFile ? '浏览器不允许 file:// 页面读取本地 .md 文件' : '无法读取该存档',
+                 isFile
+                     ? '请在仓库根目录运行本地静态服务（如 python -m http.server 8000），' +
+                       '再打开 http://localhost:8000/view.html?f=' + rawFile +
+                       ' 。依赖都已在 assets/vendor 里，无需额外下载。'
+                     : e.message + ' —— 文件可能已被移动或删除。');
         });
 })();
