@@ -19,6 +19,13 @@
 * 历史存档：archives/[代号]_[13位毫秒时间戳].md
 * 静态文档：static/*.md（由 articles.json 的 "static" 声明，不参与历史记录、
   不生成中心页，但主页保留原文链接与指向该 .md 的查看/下载链接）
+* 两个 JSON 是唯一配置来源，本脚本只读它们、不硬编码文档清单：
+  - names.json：archives / static（中文名 → 代号，改名依据）、
+    fileFormats（各类文件的文件名格式）、fileNames（中文名 → 替换后的文件名）；
+  - articles.json：articles（历史文档）、static（静态文档；urls 可以为 0 个，
+    file 缺省时取 fileNames.static；planned: true = 条目先登记、.md 还没放进来）。
+* 静态文档在 names.json 与 articles.json 里任缺一边，主页都会漏显示，
+  因此运行时会核对并给出警告（不中断生成）。
 * 显示时间：文件名时间戳 → UTC+8 → 「2026年7月19日 17:10」
 * 文件字符数：UTF-8 解码后的 Unicode 字符数（含换行与空白）
 * 仓库内所有文件名（含生成的页面）均为 ASCII；中文只出现在文件内容里。
@@ -51,6 +58,13 @@ NAMES = os.path.join(WK, 'names.json')
 
 TZ = timezone(timedelta(hours=8))
 FILE_RE = re.compile(r'^(?P<prefix>.+)_(?P<ts>\d{13})\.md$')
+
+# names.json 的 fileFormats 缺失时回落到这里的默认值（同一套格式，只是没写进 JSON）
+DEFAULT_FORMATS = {
+    'archives': 'archives/[代号]_[13位毫秒时间戳].md',
+    'static': 'static/[代号].md',
+    'center': 'docs/[代号].html',
+}
 
 
 def esc(s):
@@ -94,6 +108,27 @@ def load_names():
     aliases.setdefault('archives', {})
     aliases.setdefault('static', {})
     return data
+
+
+def record_formats(names):
+    """names.json 的 fileFormats（各类存档的文件名格式）；缺字段时回落到内置默认值。"""
+    fmt = dict(DEFAULT_FORMATS)
+    raw = names.get('fileFormats')
+    if isinstance(raw, dict):
+        for kind in fmt:
+            value = raw.get(kind)
+            if isinstance(value, str) and value.strip():
+                fmt[kind] = value.strip()
+    return fmt
+
+
+def record_files(names, kind):
+    """names.json 的 fileNames[kind]（中文文档名 → 替换后的文件名）；缺省为空表。"""
+    raw = names.get('fileNames')
+    if not isinstance(raw, dict):
+        return {}
+    sub = raw.get(kind)
+    return {k: v for k, v in sub.items()} if isinstance(sub, dict) else {}
 
 
 def save_names(names):
@@ -232,8 +267,13 @@ def normalize_filenames(names, config_articles, statics, dry_run=False):
 # ==========================================================================
 # 配置与扫描
 # ==========================================================================
-def load_config():
-    """返回 (历史文档配置, 静态文档配置)。"""
+def load_config(names=None):
+    """返回 (历史文档配置, 静态文档配置)。
+
+    静态文档的 ``file`` 缺省时取 names.json 的 fileNames.static（中文名 → 文件名），
+    因此静态文档的文件名可以在两个 JSON 的任意一边维护；``planned: true`` 表示
+    「条目先登记、.md 还没放进来」，主页显示「待加入」而不是死链。
+    """
     if not os.path.exists(CONFIG):
         return [], []
     with open(CONFIG, encoding='utf-8') as f:
@@ -251,18 +291,23 @@ def load_config():
             'note': item.get('note') or '',
         })
 
+    recorded = record_files(names or {}, 'static')
     statics = []
     for item in data.get('static', []):
-        fn = item.get('file')
+        slug = item.get('slug') or item.get('name') or ''
+        fn = item.get('file') or os.path.basename(recorded.get(slug, '') or '')
         if not fn:
             continue
+        if not slug:
+            slug = os.path.splitext(fn)[0]
         urls = item.get('urls') or ([item['url']] if item.get('url') else [])
         statics.append({
-            'slug': item.get('slug') or os.path.splitext(fn)[0],
+            'slug': slug,
             'name': item.get('name') or os.path.splitext(fn)[0],
             'file': fn,
             'urls': [u for u in urls if u],
             'note': item.get('note') or '静态文档，不参与历史记录',
+            'planned': bool(item.get('planned')),
         })
     return articles, statics
 
@@ -308,6 +353,57 @@ def build_articles(config, groups, names):
         a['history'] = groups.get(a['slug'], [])
         a['latest'] = a['history'][0] if a['history'] else None
     return articles
+
+
+def check_records(names, config_articles, statics):
+    """核对两个 JSON 的登记是否自洽、是否对得上磁盘上的文件（只警告，不改文件）。
+
+    这里专门盯住「登记了但主页不显示」这类静默漏掉的情况：
+    静态文档必须同时出现在 names.json（代号）与 articles.json（static 条目）里。
+    """
+    warnings = []
+
+    for kind, table, directory in (('archives', names['archives'], 'archives'),
+                                   ('static', names['static'], 'static')):
+        recorded = record_files(names, kind)
+        if not recorded:
+            continue  # 没启用 fileNames 时不做逐篇比对，避免纯噪音
+        for slug, pattern in recorded.items():
+            code = table.get(slug)
+            if not code:
+                warnings.append(f'names.json 的 fileNames.{kind} 记了「{slug}」，'
+                                f'但 {kind} 表里没有对应代号')
+                continue
+            # archives 的时间戳每份不同 → 只比对「目录/代号_」前缀；static 文件名是固定的
+            expect = f'{directory}/{code}_' if kind == 'archives' else f'{directory}/{code}.md'
+            ok = pattern.startswith(expect) if kind == 'archives' else pattern == expect
+            if not ok:
+                warnings.append(f'names.json 的 fileNames.{kind}「{slug}」= {pattern}，'
+                                f'与代号 {code} 不一致（应为 {expect}…）')
+        for slug, code in table.items():
+            if slug not in recorded:
+                warnings.append(f'names.json 的 {kind} 表登记了「{slug}」→ {code}，'
+                                f'但 fileNames.{kind} 里没记它的文件名')
+
+    listed = {s['slug'] for s in statics}
+    for slug, code in names['static'].items():
+        if slug not in listed:
+            warnings.append(f'静态文档「{slug}」(代号 {code}) 只在 names.json 里，'
+                            f'articles.json 的 static 没有条目 → 主页不会显示它')
+
+    if os.path.isdir(STATIC_DIR):
+        for fn in sorted(os.listdir(STATIC_DIR)):
+            if not fn.endswith('.md'):
+                continue
+            stem = fn[:-3]
+            if not safe_slug(stem):
+                continue
+            slug = slug_for_prefix(stem, names, 'static')
+            if slug not in listed:
+                warnings.append(f'static/{fn} 已存在，但 articles.json 的 static 没有对应条目 → '
+                                f'主页不会显示它')
+
+    return [w for w in warnings if w]
 
 
 # ==========================================================================
@@ -363,30 +459,33 @@ def render_url_links(urls):
     )
 
 
-def render_static_block(statics):
+def render_static_block(statics, fmt=None):
     if not statics:
         return ''
+    fmt = fmt or record_formats({})
     items = []
     for s in statics:
         link = static_url(s['file'])
         path = os.path.join(STATIC_DIR, s['file'])
         exists = os.path.exists(path)
         if not exists:
-            note = '<span class="wk-static-missing">（占位文件待补充）</span>'
-        elif os.path.getsize(path) == 0:
-            note = '<span class="wk-static-empty">（空占位，待补充内容）</span>'
+            # 条目已登记、.md 还没放进来：显示「待加入」，不给会 404 的查看/下载链接
+            note = ('<span class="wk-static-missing">（待加入：文件还没放进 static/）</span>'
+                    if s['planned'] else
+                    '<span class="wk-static-missing">（占位文件待补充）</span>')
+            actions = ('<span class="wk-dash" title="把 .md 放进 static/ 后重新运行生成脚本">暂无文件</span>')
         else:
-            note = ''
+            note = ('<span class="wk-static-empty">（空占位，待补充内容）</span>'
+                    if os.path.getsize(path) == 0 else '')
+            actions = (f'<a href="{esc(viewer_url("static", s["file"]))}">在线查看</a>'
+                       f'<a href="{esc(link)}" download>下载 ↓</a>')
         items.append(f'''            <div class="wk-static-item">
                 <div class="wk-static-main">
-                    <span class="wk-title">{esc(s['name'])} {note}</span>
-                    <span class="wk-slug">static/{esc(s['file'])}</span>
+                    <span class="wk-title">{esc(s['name'])}{f' {note}' if note else ''}</span>
+                    <span class="wk-slug" title="{esc(fmt['static'])}">static/{esc(s['file'])}</span>
                 </div>
                 <div class="wk-static-urls">{render_url_links(s['urls'])}</div>
-                <div class="wk-actions">
-                    <a href="{esc(viewer_url('static', s['file']))}">在线查看</a>
-                    <a href="{esc(link)}" download>下载 ↓</a>
-                </div>
+                <div class="wk-actions">{actions}</div>
                 <div class="wk-static-note">{esc(s['note'])}</div>
             </div>''')
     return f'''        <div class="wk-block wk-static-block">
@@ -404,6 +503,15 @@ def render_static_block(statics):
 def render_static_cards(statics):
     cards = []
     for s in statics:
+        path = os.path.join(STATIC_DIR, s['file'])
+        if not os.path.exists(path):
+            # 条目已登记但文件还没到：用非链接卡片，避免点进 404
+            cards.append(f'''            <div class="wk-card is-static is-empty">
+                <div class="wk-card__top"><h3>{esc(s['name'])}</h3><span class="wk-card__icon">📎</span></div>
+                <p>静态文档 · 待加入：把 <code>static/{esc(s['file'])}</code> 放进仓库后重新生成即可。</p>
+                <div class="wk-card__foot"><span>静态 .md</span><span class="wk-card__go">待加入</span></div>
+            </div>''')
+            continue
         cards.append(f'''            <a class="wk-card is-static" href="{esc(viewer_url('static', s['file']))}">
                 <div class="wk-card__top"><h3>{esc(s['name'])}</h3><span class="wk-card__icon">📎</span></div>
                 <p>静态文档 · {esc(s['note'])}，点击在线查看（浏览器内渲染）。</p>
@@ -412,7 +520,8 @@ def render_static_cards(statics):
     return chr(10).join(cards)
 
 
-def render_home(articles, statics):
+def render_home(articles, statics, names=None):
+    fmt = record_formats(names or {})
     root = ''
     rows = []
     for i, a in enumerate(articles, 1):
@@ -443,7 +552,7 @@ def render_home(articles, statics):
                     <td class="col-num">{i:02d}</td>
                     <td>
                         <span class="wk-title">{esc(a['name'])}</span>
-                        <span class="wk-slug">archives/{esc(code)}_*.md</span>
+                        <span class="wk-slug" title="{esc(fmt['archives'])}">archives/{esc(code)}_*.md</span>
                     </td>
                     <td>{url_cell}</td>
                     <td class="col-latest">{latest_cell}</td>
@@ -472,8 +581,11 @@ def render_home(articles, statics):
 
     total = sum(len(a['history']) for a in articles)
     with_arch = sum(1 for a in articles if a['history'])
-    static_note = (f'，另有 <strong>{len(statics)}</strong> 份静态文档（不参与历史记录）'
-                   if statics else '')
+    pending = sum(1 for s in statics
+                  if not os.path.exists(os.path.join(STATIC_DIR, s['file'])))
+    pending_note = f'，其中 {pending} 份待加入' if pending else ''
+    static_note = (f'，另有 <strong>{len(statics)}</strong> 份静态文档'
+                   f'（不参与历史记录{pending_note}）' if statics else '')
     body = f'''        <div class="header">
             <h1><span class="icon">🗃️</span> 攻略存档</h1>
             <p>Deductrium 攻略文章原文、Markdown 历史存档与各文档的中心页</p>
@@ -510,7 +622,7 @@ def render_home(articles, statics):
             </div>
         </div>
 
-{render_static_block(statics)}
+{render_static_block(statics, fmt)}
         <hr class="divider">
 
         <div class="wk-block" id="docs">
@@ -649,11 +761,13 @@ def main():
                     help='只检查是否有待改名 / 待生成的文件，不改名、不写文件')
     args = ap.parse_args()
 
-    config_articles, statics = load_config()
+    # 一切从两个 JSON 出发：names.json 定代号与文件名，articles.json 定文档与静态条目
     names = load_names()
+    config_articles, statics = load_config(names)
 
     changes, warnings, dirty = normalize_filenames(
         names, config_articles, statics, dry_run=args.check)
+    warnings += check_records(names, config_articles, statics)
     for w in warnings:
         print('  ! ' + w, file=sys.stderr)
 
@@ -679,7 +793,7 @@ def main():
     articles = build_articles(config_articles, groups, names)
 
     outputs = {
-        os.path.join(WK, 'index.html'): render_home(articles, statics),
+        os.path.join(WK, 'index.html'): render_home(articles, statics, names),
         os.path.join(DOCS, 'index.html'): render_docs_index(),
     }
     for a in articles:
@@ -718,7 +832,11 @@ def main():
     for p in orphans:
         os.remove(p)
 
-    print(f'已生成 {len(articles)} 篇文档的中心页、1 个主页、1 个跳转页；静态文档 {len(statics)} 份。')
+    pending = sum(1 for s in statics
+                  if not os.path.exists(os.path.join(STATIC_DIR, s['file'])))
+    print(f'已生成 {len(articles)} 篇文档的中心页、1 个主页、1 个跳转页；'
+          f'静态文档 {len(statics)} 份'
+          + (f'（其中 {pending} 份待加入）' if pending else '') + '。')
     print(f'共 {sum(len(a["history"]) for a in articles)} 份历史存档；本次页面变更 {len(page_changes)} 个。')
     for c in page_changes:
         print('  -', c)

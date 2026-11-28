@@ -1,5 +1,5 @@
 {
-  "comment": "文章配置。articles = 历史存档文档（原文链接 + 存档分组，文件名见 names.json 的 fileNames.archive）；static = 静态文档（只有一份 .md，文件名以本条的 file 为准，不参与历史记录、不生成中心页）。static[].urls 是原文网页数组，数量不定、可以为 0 个：0 个主页显示「—」，1 个显示「原文网页」，n 个显示「原文 (1)(2)…」。plannedStatic 只是待加入文档的备忘，生成脚本不读，文件就位后把该条移进 static 即可。",
+  "comment": "文章配置。articles = 历史存档文档（原文链接 + 存档分组；文件名见 names.json 的 fileNames.archives 与代号）。static = 静态文档：一份 .md、不参与历史记录、不生成中心页；file 为 static/ 下的 ASCII 文件名（缺省时取 names.json 的 fileNames.static）；urls 是原文网页数组，数量不定、可以为 0 个（0 个主页显示「—」，1 个显示「原文网页」，n 个显示「原文 (1)(2)…」）。条目先登记、.md 还没放进来时加 planned: true，主页会显示「待加入」而不是死链。要新增或隐藏静态文档只改这里（可选地在 names.json 里加代号）。",
   "articles": [
     {
       "slug": "Deductrium 攻略第一章 命题逻辑",
@@ -81,16 +81,13 @@
         "https://hedgedoc.envs.net/2YQBSFnuQ0Say34M0YntwQ"
       ],
       "note": "静态文档，不参与历史记录（原文分 1 / 2 两篇）"
-    }
-  ],
-  "plannedStatic": [
+    },
     {
       "slug": "良序定理攻略-完整版",
-      "name": "良序定理攻略 · 完整版",
+      "name": "良序定理攻略-完整版",
       "file": "wellorder.md",
       "urls": [],
-      "note": "静态文档，不参与历史记录；原文网页数量不定（可以是 0 个）",
-      "status": "待加入：把 static/良序定理攻略-完整版.md（或 static/wellorder.md）放好，跑一次 gen_walkthrough.py，再把本条目移进 static 数组"
+      "note": "静态文档，不参与历史记录；原文网页数量不定，本篇为 0 个（本文件即完整汇编）"
     }
   ]
 }

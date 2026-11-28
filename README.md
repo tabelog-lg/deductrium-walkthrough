@@ -25,13 +25,14 @@ deductrium-walkthrough/
 ├── ARCHIVE-GUIDE.md                   攻略存档维护规则（改名 / 命名 / 配置字段）
 ├── index.html                         【生成】攻略存档主页 ← 站点入口
 ├── view.html                          ★ 按需在线查看器（唯一的查看页）
-├── articles.json                      文章配置：显示名 / 原文链接 / 静态文档
-├── names.json                         ★ 中文文档名 → ASCII 代号（改名规则的单一来源）
+├── articles.json                      文章配置：显示名 / 原文链接 / 静态文档（urls 可为 0 个）
+├── names.json                         ★ 中文文档名 → ASCII 代号 + 文件名格式（改名规则的单一来源）
 ├── archives/
-│   └── ch1_1793907529136.md           ★ 唯一一份示例存档
+│   └── <代号>_<13位毫秒时间戳>.md       10 篇文档的全部历史存档
 ├── static/
-│   ├── fin.md                         静态文档示例（精简占位）
-│   └── route94.md                     静态文档示例（精简占位）
+│   ├── fin.md                         静态文档（Fin 自等价数与阶乘）
+│   ├── route94.md                     静态文档（94/96 全可达成就路线）
+│   └── wellorder.md                   静态文档（良序定理攻略-完整版）
 ├── docs/                              【生成】10 个中心页 + 1 个跳转页
 │   ├── index.html
 │   └── ch1.html … appendix.html
@@ -50,10 +51,10 @@ deductrium-walkthrough/
     └── shell_common.py                顶栏 / 面包屑 / 页脚模板
 ```
 
-**存档库里只有 1 份示例 `.md`。** 原站快照的 933 份历史存档没有搬过来。
-把真实存档拷进 `archives/` 后 push 即可，其余 9 篇在示例状态下显示「暂无存档」，
-这正好能演示脚本的「自动发现 / 空状态」两种行为。
-`static/` 下两份也是精简示例占位，替换成真实内容即可。
+**存档与静态文档都在仓库里了**（`archives/` 是 10 篇文档的全部历史存档，`static/` 是三篇静态文档）。
+文档清单、文件名、原文链接全部来自 `names.json` / `articles.json` 两个 JSON，脚本里不硬编码。
+静态文档的原文网页**数量不定、可以是 0 个**（`wellorder` 就是 0 个，页面显示「—」）。
+往 `archives/` / `static/` 放 `.md` 或改这两个 JSON 后 push 即可，其余无需手工维护。
 
 ---
 
