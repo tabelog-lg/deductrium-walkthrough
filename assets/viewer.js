@@ -4,23 +4,36 @@
    不预生成任何 .md 对应的 HTML：浏览器打开 view.html?f=archives/xxx.md 时，
    才 fetch 那一份 Markdown，用 markdown-it 在客户端渲染；数学公式交给 KaTeX。
 
-   针对 Deductrium 存档的两个特殊处理：
-   1) 游戏里 $0 / $1 / $0→$1 是「替换变量」，不是行内公式。若照搬 KaTeX
-      默认 $...$ 规则，整篇攻略会被撕碎。因此行内公式走启发式白名单，
-      块级 $$...$$ 与 \[...\] 才无条件渲染。
-   2) ch6 等文档在首个 $$ 块里用 \newcommand 定义 \U \True \L 等宏，后续
-      公式依赖它们；KaTeX 每次 render 的宏不共享，且 \newcommand{\not} 会撞
-      内建命令。因此把宏解析成 KaTeX 的 macros 选项（可跨公式、可覆盖内建、
-      支持 #1 参数），公式体里剥掉定义命令。
+   渲染分成两层：
+   1) 纯字符串管线（assets/viewer-render.js）：代码块 / 公式占位、`\newcommand`
+      收集成 KaTeX macros、以及「白名单 HTML」（<details><summary><a><b><br>
+      <span style> 等）的掩码与回填。只产出 HTML 字符串，不碰 DOM。
+   2) 本文件负责 DOM 侧：注入 HTML、把数学占位符换成 KaTeX 容器、按需渲染公式、
+      生成侧边目录、给代码块加一键复制。
+
+   两个针对 Deductrium 存档的特殊处理（细节见 viewer-render.js 顶部注释）：
+   1) 游戏里 $0 / $1 / $0→$1 是「替换变量」，不是行内公式。若照搬 KaTeX 默认
+      $...$ 规则，整篇攻略会被撕碎；因此行内公式走启发式白名单，块级 $$...$$ 与
+      \[...\] 才无条件渲染，并提供 ?nomath=1 关公式开关。
+   2) 存档里的 <Esc> <a1> 等是游戏记号，而 <details><summary>、<a id>、<b> 又是
+      真的 HTML。markdown-it 保持 html:false，白名单内的真实 HTML 由管线先掩码成
+      占位符、渲染后原样回填；白名单外的尖括号一律按纯文本转义。
    ========================================================================== */
 (function () {
     'use strict';
 
+    var Render = window.DeductriumRender;
     var $ = function (s) { return document.querySelector(s); };
     var params = new URLSearchParams(location.search);
     var rawFile = params.get('f') ||
         (location.hash ? decodeURIComponent(location.hash.slice(1)) : '');
     var noMath = params.get('nomath') === '1';
+
+    function esc(s) {
+        return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+            return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+        });
+    }
 
     /* 只允许 archives/ 与 static/ 下的规范 ASCII 文件名，杜绝任意路径读取 */
     var FILE_RE = /^(archives|static)\/[A-Za-z0-9_-]+\.md$/;
@@ -43,12 +56,6 @@
         elBody.hidden = true;
     }
 
-    function esc(s) {
-        return String(s).replace(/[&<>"']/g, function (c) {
-            return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
-        });
-    }
-
     /* 文件名里的 13 位毫秒时间戳 → UTC+8 显示（与 gen_walkthrough.py 口径一致） */
     function fmtTime(name) {
         var m = name.match(/_(\d{13})\.md$/);
@@ -60,115 +67,7 @@
             d.getUTCHours() + ':' + String(d.getUTCMinutes()).padStart(2, '0');
     }
 
-    /* ---------- 1. 保护代码块 / 行内代码，避免里面的 $ 被当成公式 ---------- */
-    function maskCode(src, bag) {
-        // fenced：``` 或 ~~~，允许带语言名；多行
-        src = src.replace(/^(```|~~~)[^\n]*\n[\s\S]*?^\1[ \t]*$/gm, function (m) {
-            var i = bag.push(m) - 1;
-            return '\n\nZZCODESEG' + i + 'ZZ\n\n';
-        });
-        // inline：`...`
-        src = src.replace(/`[^`\n]+`/g, function (m) {
-            var i = bag.push(m) - 1;
-            return 'ZZCODESEG' + i + 'ZZ';
-        });
-        return src;
-    }
-
-    function unmaskCode(src, bag) {
-        return src.replace(/ZZCODESEG(\d+)ZZ/g, function (_, i) { return bag[+i] || ''; });
-    }
-
-    /* ---------- 2. 抽出数学片段，用占位符顶替 ---------- */
-    function extractMath(src, segs) {
-        function push(kind, tex) {
-            var i = segs.push({ kind: kind, tex: tex }) - 1;
-            return 'ZZMATHSEG' + i + 'ZZ';
-        }
-        // 块级 $$...$$（含 \newcommand 定义块）
-        src = src.replace(/\$\$([\s\S]*?)\$\$/g, function (_, tex) {
-            return '\n\n' + push('block', tex.trim()) + '\n\n';
-        });
-        // 块级 \[...\]
-        src = src.replace(/\\\[([\s\S]*?)\\\]/g, function (_, tex) {
-            return '\n\n' + push('block', tex.trim()) + '\n\n';
-        });
-        // 行内 $...$：启发式，只对「看起来真像 LaTeX」的片段生效
-        src = src.replace(/(?<!\$)\$([^$\n]+)\$(?!\$)/g, function (m, inner) {
-            if (noMath || !isInlineMath(inner)) return m;
-            return push('inline', inner.trim());
-        });
-        return src;
-    }
-
-    function isInlineMath(s) {
-        if (/^\d/.test(s)) return false;                    // $0 $1 等替换变量
-        if (/\s/.test(s)) return false;                     // 含空格多为游戏表达式
-        if (/[→><|~&∧∨¬⊢￫≃≔]/.test(s)) return false;     // 游戏逻辑符号
-        if (s.length > 40) return false;
-        if (/^\\[A-Za-z]/.test(s)) return true;            // \False \rfl \Uz ...
-        return /^[A-Za-z][A-Za-z0-9]*(?::[A-Za-z][A-Za-z0-9]*)?$/.test(s); // a / A / a:A
-    }
-
-    /* ---------- 3. \newcommand 收集为 KaTeX macros 表 ----------
-       直接把定义命令留在公式里会踩两个坑：KaTeX 每次 render 的宏不共享，且
-       \newcommand{\not} 想覆盖内建命令会报 "use \renewcommand"。
-       改为解析成 macros 选项：既跨公式生效，又能覆盖内建宏，还支持 #1 参数。 */
-    function scanNewcommands(tex, macros) {
-        var re = /\\(?:newcommand|renewcommand)\*?/g, m;
-        while ((m = re.exec(tex)) !== null) {
-            var start = m.index;
-            var p = tex.indexOf('{', start);
-            if (p === -1 || p - start > 24) continue;
-            var nameEnd = matchBrace(tex, p);
-            if (nameEnd === -1) continue;
-            var name = tex.slice(p + 1, nameEnd);   // 形如 \U
-            var q = nameEnd + 1;
-            if (tex[q] === '[') {                    // 可选参数个数 [1]
-                var rb = tex.indexOf(']', q);
-                if (rb !== -1) q = rb + 1;
-            }
-            var b = tex.indexOf('{', q);
-            if (b === -1 || b - q > 8) continue;
-            var bodyEnd = matchBrace(tex, b);
-            if (bodyEnd === -1) continue;
-            macros[name] = tex.slice(b + 1, bodyEnd); // 后者覆盖前者
-            re.lastIndex = bodyEnd + 1;
-        }
-    }
-
-    function matchBrace(s, open) {
-        var depth = 0;
-        for (var i = open; i < s.length; i++) {
-            if (s[i] === '\\') { i++; continue; }
-            if (s[i] === '{') depth++;
-            else if (s[i] === '}') { depth--; if (depth === 0) return i; }
-        }
-        return -1;
-    }
-
-    function stripNewcommands(tex) {
-        var re = /\\(?:newcommand|renewcommand)\*?/g, m;
-        var out = '', last = 0;
-        while ((m = re.exec(tex)) !== null) {
-            var p = tex.indexOf('{', m.index);
-            if (p === -1 || p - m.index > 24) continue;
-            var nEnd = matchBrace(tex, p);
-            if (nEnd === -1) continue;
-            var q = nEnd + 1;
-            if (tex[q] === '[') { var rb = tex.indexOf(']', q); if (rb !== -1) q = rb + 1; }
-            var b = tex.indexOf('{', q);
-            if (b === -1 || b - q > 8) continue;
-            var bEnd = matchBrace(tex, b);
-            if (bEnd === -1) continue;
-            out += tex.slice(last, m.index);
-            last = bEnd + 1;
-            re.lastIndex = last;
-        }
-        return out + tex.slice(last);
-    }
-
-    /* ---------- 4. 用 DOM 回填占位符（textContent 赋值，天然防注入） ---------- */
+    /* 用 DOM 回填数学占位符（textContent 赋值，天然防注入）；KaTeX 在后面统一渲染 */
     function restoreMath(root, segs) {
         var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null, false);
         var nodes = [], n;
@@ -194,6 +93,16 @@
             }
             if (last < txt.length) frag.appendChild(document.createTextNode(txt.slice(last)));
             node.parentNode.replaceChild(frag, node);
+        });
+    }
+
+    /* 白名单 HTML 回填后浏览器会按自身规则修正嵌套（<details> 从 <p> 里被提升出来），
+       排完这轮嵌套后，把「只有空白、没有子节点」的空段落清掉，避免多出空行间距 */
+    function cleanEmptyParas(root) {
+        Array.prototype.slice.call(root.querySelectorAll('p')).forEach(function (p) {
+            if (p.children.length === 0 && !/\S/.test(p.textContent)) {
+                p.parentNode.removeChild(p);
+            }
         });
     }
 
@@ -255,7 +164,9 @@
                 text.length.toLocaleString('zh-CN') + ' 字符 · 按需渲染（未预生成 HTML）';
 
             /* markdown-it：html:false 是关键 —— 存档里的 <Esc> <a1> <s> 等
-               多为游戏记号而非 HTML，转义显示才不丢内容，同时杜绝 XSS */
+               多为游戏记号而非 HTML，转义显示才不丢内容，同时杜绝 XSS。
+               真正的 HTML（details/summary/a/b/br/span…）由白名单管线单独处理，
+               见 viewer-render.js 顶部注释。 */
             var md = window.markdownit({
                 html: false, linkify: true, breaks: false, typographer: false
             });
@@ -274,25 +185,11 @@
                 return defaultLink(tokens, idx, opts, env, self);
             };
 
-            var codeBag = [], segs = [];
-            var src = maskCode(text, codeBag);
-            src = extractMath(src, segs);
-            src = unmaskCode(src, codeBag);
-
-            /* 把 \newcommand 提取成全局 macros，公式体里只留实际内容 */
-            var macros = {};
-            if (!noMath) {
-                segs.forEach(function (s) {
-                    if (s.kind === 'block') scanNewcommands(s.tex, macros);
-                });
-                segs.forEach(function (s) {
-                    if (s.kind !== 'block') return;
-                    s.tex = stripNewcommands(s.tex).trim();  // 纯定义块置空，restoreMath 会跳过
-                });
-            }
-
-            elBody.innerHTML = md.render(src);
-            restoreMath(elBody, segs);
+            if (!Render) throw new Error('渲染管线 viewer-render.js 未加载');
+            var out = Render.assemble(text, md, { noMath: noMath });
+            elBody.innerHTML = out.html;
+            cleanEmptyParas(elBody);
+            restoreMath(elBody, out.segs);
 
             if (!noMath && window.renderMathInElement && window.katex) {
                 try {
@@ -302,7 +199,7 @@
                             { left: '\\(', right: '\\)', display: false }
                         ],
                         ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'option'],
-                        macros: macros,
+                        macros: out.macros,
                         throwOnError: false,
                         strict: false,
                         trust: true,

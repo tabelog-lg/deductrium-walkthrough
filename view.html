@@ -8,13 +8,14 @@
     <link rel="icon" href="data:,">
     <link rel="stylesheet" href="assets/site.css">
     <link rel="stylesheet" href="assets/vendor/katex.min.css">
-    <link rel="stylesheet" href="assets/viewer.css?v=2">
-    <!-- defer 保证执行顺序：markdown-it → katex → auto-render → viewer -->
-    <!-- ?v=2 破缓存：改过 viewer.js / viewer.css 后，浏览器会重新拉取而不是沿用旧副本 -->
+    <link rel="stylesheet" href="assets/viewer.css?v=3">
+    <!-- defer 保证执行顺序：markdown-it → katex → auto-render → viewer-render → viewer -->
+    <!-- ?v= 破缓存：改过 viewer-render.js / viewer.js / viewer.css 后，浏览器会重新拉取而不是沿用旧副本 -->
     <script src="assets/vendor/markdown-it.min.js" defer></script>
     <script src="assets/vendor/katex.min.js" defer></script>
     <script src="assets/vendor/auto-render.min.js" defer></script>
-    <script src="assets/viewer.js?v=2" defer></script>
+    <script src="assets/viewer-render.js?v=1" defer></script>
+    <script src="assets/viewer.js?v=3" defer></script>
 </head>
 <body class="page-walkthrough has-site-nav" data-section="walkthrough">
     <header class="md-topbar">
@@ -41,7 +42,7 @@
             <article class="md-body" id="md-body" hidden></article>
 
             <footer class="md-foot">
-                <span>由 <code>markdown-it</code> + <code>KaTeX</code> 在浏览器内实时渲染 · 源码仍是单份 .md</span>
+                <span>由 <code>markdown-it</code> + <code>KaTeX</code> 在浏览器内实时渲染（HTML 白名单支持 <code>&lt;details&gt;</code>）· 源码仍是单份 .md</span>
                 <a href="index.html">返回攻略存档</a>
             </footer>
         </main>

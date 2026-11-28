@@ -149,6 +149,31 @@ body.page-walkthrough {
 /* 游戏记号 <Esc> <a1> 等被转义后显示为文本，用等宽体标出更清楚 */
 .md-body s { text-decoration: line-through; opacity: .7; }
 
+/* ---------- HTML 白名单：<details> 折叠块 ---------- */
+.md-body details.md-details {
+    margin: 1em 0;
+    border: 1px solid var(--md-line);
+    border-radius: 8px;
+    background: #fafbfc;
+    /* 折叠块里的段落/结尾 list 会带 margin，收住最后一条的底部间距 */
+    overflow: hidden;
+}
+.md-body details.md-details > summary {
+    padding: 8px 14px;
+    cursor: pointer;
+    font-weight: 600;
+    color: var(--md-fg);
+    user-select: none;
+}
+.md-body details.md-details > summary:hover { color: var(--md-primary); }
+.md-body details.md-details[open] > summary { border-bottom: 1px solid var(--md-line); }
+.md-body details.md-details > .md-details__body { padding: 2px 16px; }
+.md-body details.md-details > .md-details__body > :first-child { margin-top: .8em; }
+.md-body details.md-details > .md-details__body > :last-child { margin-bottom: .8em; }
+
+/* <span style="…">、<big> 等白名单行内标签：样式由页面作者写在内容里，这里只兜底 */
+.md-body big { font-size: 1.17em; font-weight: 700; }
+
 /* ---------- 数学 ---------- */
 .md-math-block { display: block; }
 .md-body .katex-display {

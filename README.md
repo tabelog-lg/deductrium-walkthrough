@@ -39,7 +39,8 @@ deductrium-walkthrough/
 ├── assets/
 │   ├── site.css / site.js             独立站壳层（跨栏目链接已改为原站外链）
 │   ├── walkthrough.css                存档栏目样式
-│   ├── viewer.css / viewer.js         ★ 按需查看器（fetch + markdown-it + KaTeX）
+│   ├── viewer.css / viewer.js         ★ 按需查看器（fetch + DOM 回填 + KaTeX）
+│   ├── viewer-render.js               ★ 渲染管线：代码/公式/HTML 白名单预处理（纯字符串）
 │   └── vendor/                        ★ 全部自托管，零 CDN、零外部请求
 │       ├── markdown-it.min.js        markdown-it 14.1.0（121 KB）
 │       ├── katex.min.js              KaTeX 0.16.11（269 KB）
@@ -163,7 +164,7 @@ UTF-8 字符数含换行与空白、改名冲突不覆盖、改代号自动迁�
 含公式的页面预生成会爆炸：实测原站 `ch6` 原文 46 KB，
 渲染后（含 KaTeX MathML）是 **578 KB，12.7 倍**。按需方案单次只拉中位 15 KB / 最大 130 KB。
 
-**三个针对这批存档的处理**（都在 `assets/viewer.js`，改动前务必读注释）：
+**三个针对这批存档的处理**（都在 `assets/viewer-render.js`，改动前务必读注释）：
 
 1. **`$0→$1` 是游戏替换变量，不是行内公式**。块级 `$$`/`\[` 无条件渲染，行内公式走
    `isInlineMath()` 启发式白名单（排除数字开头、含空格、含 `→><|~&` 等游戏符号），
@@ -171,12 +172,22 @@ UTF-8 字符数含换行与空白、改名冲突不覆盖、改代号自动迁�
 2. **`\newcommand` 宏跨不过公式边界**（KaTeX 每次 render 宏不共享，且
    `\newcommand{\not}` 会撞内建命令报错）。把定义解析成 KaTeX 的 `macros` 选项：
    跨公式生效、可覆盖内建、支持 `#1` 参数。原站 `ch6` 实测 232 个公式节点、0 错误。
-3. **`markdown-it({ html: false })` 必须保持关闭**。存档里的 `<Esc>`、`<a1>`、`<s>`
-   是按键和游戏记号，开启 raw HTML 会吞内容并引入 XSS。
+3. **`markdown-it({ html: false })` 必须保持关闭，真实 HTML 走「白名单管线」**。
+   存档里的 `<Esc>`、`<a1>`、`<s>` 是按键和游戏记号，开 raw HTML 会吞内容并引入 XSS；
+   但存档（尤其历史存档与 `wellorder.md`）里也真的有 4000+ 个
+   `<details><summary><b>…` 折叠块、`<a id="…"></a>` 锚点、`<br>`、`<big>`、
+   `<span style="…">`、`<iframe>` 等标签。因此渲染前先做字符串级白名单：
+   - 只认 `details/summary/a/b/strong/i/em/u/s/br/big/span/p/iframe…` 等安全标签，
+     属性只留 `id/href/title/class/style/open`，`href/src` 剥掉 `javascript:` 等协议，
+     事件属性一概不认，其余尖括号（游戏记号、数学符号）仍按纯文本转义；
+   - `<details>` 整块替换成占位符、正文单独用 markdown 渲染（正文里的代码块、
+     公式、列表照常解析），渲染完再回填，因此折叠块可以嵌套在列表项里；
+   - 哪些行属于代码块由 markdown-it 自己解析（`md.parse` 的 token map）判定，
+     不手写围栏状态机——存档里存在「列表项里开围栏、没写收尾」的残缺块。
 
 另外：数学片段与代码块先抽成占位符，避免 markdown 改写 LaTeX 的 `_ \ *`；
 `f` 参数白名单 `^(archives|static)/[A-Za-z0-9_-]+\.md$` 防路径穿越；
-回填用 `textContent` 而非 `innerHTML`；站内 `.md` 链接自动改写成查看器地址；
+数学占位符回填用 `textContent` 而非 `innerHTML`；站内 `.md` 链接自动改写成查看器地址；
 带侧边目录、代码块复制、原文 / 下载按钮、UTC+8 时间与字符数显示。
 
 ---
