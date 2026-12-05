@@ -214,16 +214,30 @@
             elStatus.hidden = true;
             elBody.hidden = false;
 
-            /* 代码块一键复制 */
+            /* 代码块一键复制。
+               注意：按钮本身是 <pre> 的子元素（CSS 里 .md-copy 靠 position:absolute 定位），
+               所以整块取 pre.innerText 会把按钮上的「复制」「已复制」也写进剪贴板；
+               这里只取 <code> 节点的 textContent。 */
             Array.prototype.forEach.call(elBody.querySelectorAll('pre'), function (pre) {
                 var btn = document.createElement('button');
                 btn.className = 'md-copy';
                 btn.type = 'button';
                 btn.textContent = '复制';
                 btn.addEventListener('click', function () {
-                    navigator.clipboard.writeText(pre.innerText).then(function () {
+                    var codeEl = pre.querySelector('code');
+                    var text = codeEl ? codeEl.textContent
+                                      : Array.prototype.filter.call(
+                                            pre.childNodes,
+                                            function (n) { return n !== btn; }
+                                        ).map(function (n) { return n.textContent || ''; }).join('');
+                    navigator.clipboard.writeText(text).then(function () {
                         btn.textContent = '已复制';
                         setTimeout(function () { btn.textContent = '复制'; }, 1500);
+                    }, function (e) {
+                        /* 非安全上下文 / 权限被拒时 writeText 会 reject，别让它静默失败 */
+                        btn.textContent = '复制失败';
+                        setTimeout(function () { btn.textContent = '复制'; }, 1500);
+                        console.warn('[viewer] 复制到剪贴板失败：', e);
                     });
                 });
                 pre.appendChild(btn);
